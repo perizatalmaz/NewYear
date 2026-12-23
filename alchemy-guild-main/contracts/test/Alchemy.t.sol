@@ -168,7 +168,134 @@ contract AlchemyTest is Test {
         vm.prank(bob);
         vm.expectRevert("It is Not owner");
         alchemy.breedPotions(id1, id2, id1);
-
-
     }
+        //Поручения и рынок
+    address bob = address(0xB0B);
+
+    // помощник: гильдия создаёт поручение (эффект Warmth, сила от 50)
+    function makeQuest() internal returns (uint256) {
+        return alchemy.createQuest("Warm task", "Warmth", 50, 0, 150, 25);
+    }
+
+    // помощник: игрок получает зелье
+    function makePotion(address player, string memory effect, uint256 power) internal returns (uint256) {
+        vm.prank(player);
+        return alchemy.mintStarter("Fire Brew", 1, effect, power, 180);
+    }
+
+    // ----- Поручения -----
+
+    function testCompleteQuestSuccess() public {
+        uint256 questId = makeQuest();
+        uint256 potionId = makePotion(alice, "Warmth", 60);
+
+        vm.prank(alice);
+        alchemy.completeQuest(questId, potionId);
+
+        assertEq(alchemy.currencyBalance(alice), 150);
+        assertEq(alchemy.reputation(alice), 25);
+    }
+
+    function testCreateQuestNotGuildReverts() public {
+        vm.prank(alice);
+        vm.expectRevert("Not guild");
+        makeQuest();
+    }
+
+    function testCompleteQuestNotOwnerReverts() public {
+        uint256 questId = makeQuest();
+        uint256 potionId = makePotion(alice, "Warmth", 60);
+
+        vm.prank(bob);
+        vm.expectRevert("It is Not owner");
+        alchemy.completeQuest(questId, potionId);
+    }
+
+    function testCompleteQuestWeakPotionReverts() public {
+        uint256 questId = makeQuest();
+        uint256 potionId = makePotion(alice, "Warmth", 40);
+
+        vm.prank(alice);
+        vm.expectRevert("Power too low");
+        alchemy.completeQuest(questId, potionId);
+    }
+
+    function testCompleteQuestWrongEffectReverts() public {
+        uint256 questId = makeQuest();
+        uint256 potionId = makePotion(alice, "Speed", 60);
+
+        vm.prank(alice);
+        vm.expectRevert("Wrong effect");
+        alchemy.completeQuest(questId, potionId);
+    }
+
+    // ----- Продажа и покупка -----
+
+    function testCreateAndCancelListing() public {
+        uint256 potionId = makePotion(alice, "Warmth", 60);
+
+        vm.startPrank(alice);
+        alchemy.createListing(potionId, 100);
+        (address seller, uint256 price, bool active) = alchemy.listings(potionId);
+        assertEq(seller, alice);
+        assertEq(price, 100);
+        assertTrue(active);
+
+        alchemy.cancelListing(potionId);
+        (, , active) = alchemy.listings(potionId);
+        assertFalse(active);
+        vm.stopPrank();
+    }
+
+    function testCreateListingNotOwnerReverts() public {
+        uint256 potionId = makePotion(alice, "Warmth", 60);
+
+        vm.prank(bob);
+        vm.expectRevert("It is Not owner");
+        alchemy.createListing(potionId, 100);
+    }
+
+    function testBuyPotionSuccess() public {
+        // Алиса выставляет зелье за 100
+        uint256 potionId = makePotion(alice, "Speed", 60);
+        vm.prank(alice);
+        alchemy.createListing(potionId, 100);
+
+        // Боб зарабатывает 150 монет на поручении
+        uint256 questId = makeQuest();
+        uint256 bobPotion = makePotion(bob, "Warmth", 60);
+        vm.startPrank(bob);
+        alchemy.completeQuest(questId, bobPotion);
+
+        // Боб покупает
+        alchemy.buyPotion(potionId);
+        vm.stopPrank();
+
+        assertEq(alchemy.potionToOwner(potionId), bob);
+        assertEq(alchemy.currencyBalance(bob), 50);
+        assertEq(alchemy.currencyBalance(alice), 100);
+        (, , bool active) = alchemy.listings(potionId);
+        assertFalse(active);
+    }
+
+    function testBuyPotionNoMoneyReverts() public {
+        uint256 potionId = makePotion(alice, "Warmth", 60);
+        vm.prank(alice);
+        alchemy.createListing(potionId, 100);
+
+        vm.prank(bob);
+        vm.expectRevert("Not enough foreign currency");
+        alchemy.buyPotion(potionId);
+    }
+
+    function testBuyOwnPotionReverts() public {
+        uint256 potionId = makePotion(alice, "Warmth", 60);
+
+        vm.startPrank(alice);
+        alchemy.createListing(potionId, 100);
+        vm.expectRevert("Cannot buy own potion");
+        alchemy.buyPotion(potionId);
+        vm.stopPrank();
+    }
+
 }
